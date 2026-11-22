@@ -1,0 +1,256 @@
+name: Personal TestFlight
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Sign and upload to the internal TestFlight group
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 */6 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: personal-testflight
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: KaiC5504/BiliFast
+  BUNDLE_ID: com.oqpsk.bilifast
+
+jobs:
+  release:
+    if: github.repository == 'oqpsk/BiliFast' && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.TESTFLIGHT_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.release.outputs.build }}
+      upload: ${{ steps.release.outputs.upload }}
+      revision: ${{ steps.release.outputs.revision }}
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve and check the latest upstream release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPLOAD: ${{ github.event_name == 'schedule' || inputs.upload }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq '.tag_name')
+          if [[ ! $tag =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-[0-9]+$ ]]; then
+            echo 'The upstream release tag no longer matches the expected format.'
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          ref="refs/tags/$tag"
+          refs=$(git ls-remote --exit-code "https://github.com/$UPSTREAM.git" "$ref" "$ref^{}")
+          revision=$(awk -v ref="$ref" '$2 == ref { sha = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled ? peeled : sha }' <<< "$refs")
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          build=true
+          state=.github/personal-testflight.json
+          if [[ $GITHUB_EVENT_NAME == schedule && -f $state ]]; then
+            last_revision=$(jq -er '.revision' "$state")
+            last_upload=$(jq -er '.uploaded_at' "$state")
+            if [[ $revision == "$last_revision" ]] && (( $(date +%s) - last_upload < 45 * 86400 )); then
+              build=false
+            fi
+          fi
+          {
+            echo "build=$build"
+            echo "upload=$UPLOAD"
+            echo "revision=$revision"
+            echo "version=$version"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+  ios:
+    needs: release
+    if: needs.release.outputs.build == 'true'
+    runs-on: macos-26
+    timeout-minutes: 85
+    environment: testflight
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+      APP_STORE_CONNECT_DISABLE_JWT_CACHE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.UPSTREAM }}
+          ref: ${{ needs.release.outputs.revision }}
+          path: upstream
+          persist-credentials: false
+      - name: Select toolchain and set the personal Bundle ID
+        id: toolchain
+        working-directory: upstream
+        run: |
+          set -euo pipefail
+          if [[ -d /Applications/Xcode_26.6.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_26.6.app
+          fi
+          xcodebuild -version
+          flutter=$(jq -er '.flutter | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' .fvmrc)
+          echo "flutter=$flutter" >> "$GITHUB_OUTPUT"
+          echo "BUILD_NUMBER=$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          original = 'com.kaichuan.bilifast'
+          bundle_id = os.environ['BUNDLE_ID']
+          for path in map(Path, (
+              'ios/Runner.xcodeproj/project.pbxproj',
+              'ios/Runner/Info.plist',
+              'ios/Runner/OfflineHost.swift',
+              'ios/Runner/NotifyHost.swift',
+          )):
+              contents = path.read_text(encoding='utf-8')
+              if original not in contents:
+                  raise SystemExit(f'Check upstream Bundle ID changes in {path}')
+              path.write_text(contents.replace(original, bundle_id), encoding='utf-8')
+          path = Path('ios/Runner/Info.plist')
+          info = plistlib.loads(path.read_bytes())
+          info['CFBundleDisplayName'] = 'BiliFast Personal'
+          path.write_bytes(plistlib.dumps(info, sort_keys=False))
+          PY
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ steps.toolchain.outputs.flutter }}
+          cache: false
+      - name: Compile the upstream release
+        working-directory: upstream
+        run: |
+          flutter build ipa --release --no-codesign \
+            --build-name="$VERSION" --build-number="$BUILD_NUMBER"
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: needs.release.outputs.upload == 'true'
+        with:
+          python-version: '3.13'
+      - name: Install App Store Connect tooling
+        if: needs.release.outputs.upload == 'true'
+        run: python -m pip install --quiet --require-hashes -r control/scripts/testflight-requirements.txt
+      - name: Sign and export an internal-only build
+        if: needs.release.outputs.upload == 'true'
+        env:
+          APPLE_TESTFLIGHT: ${{ secrets.APPLE_TESTFLIGHT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z $APPLE_TESTFLIGHT ]]; then
+            echo 'Configure the APPLE_TESTFLIGHT environment secret first.'
+            exit 1
+          fi
+          archive="$GITHUB_WORKSPACE/upstream/build/ios/archive/Runner.xcarchive"
+          /usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleIdentifier' "$archive/Info.plist" | grep -Fx "$BUNDLE_ID"
+          keychain="$RUNNER_TEMP/testflight.keychain-db"
+          p12="$RUNNER_TEMP/distribution.p12"
+          profile="$RUNNER_TEMP/testflight.mobileprovision"
+          trap 'rm -f "$p12"' EXIT
+          jq -er '.p12Base64' <<< "$APPLE_TESTFLIGHT" | base64 -D > "$p12"
+          jq -er '.profileBase64' <<< "$APPLE_TESTFLIGHT" | base64 -D > "$profile"
+          p12_password=$(jq -er '.p12Password' <<< "$APPLE_TESTFLIGHT")
+          keychain_password=$(openssl rand -hex 20)
+          echo "::add-mask::$p12_password"
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$p12" -P "$p12_password" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+          security cms -D -i "$profile" > "$RUNNER_TEMP/profile.plist"
+          uuid=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$RUNNER_TEMP/profile.plist")
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          cp "$profile" "$profiles/$uuid.mobileprovision"
+          python - <<'PY'
+          import os
+          import plistlib
+          from pathlib import Path
+
+          temp = Path(os.environ['RUNNER_TEMP'])
+          bundle = os.environ['BUNDLE_ID']
+          profile = plistlib.loads((temp / 'profile.plist').read_bytes())
+          team = profile['TeamIdentifier'][0]
+          if profile['Entitlements']['application-identifier'] != f'{team}.{bundle}':
+              raise SystemExit('The provisioning profile targets the wrong app')
+          options = {
+              'method': 'app-store-connect',
+              'teamID': team,
+              'signingStyle': 'manual',
+              'signingCertificate': 'Apple Distribution',
+              'provisioningProfiles': {bundle: profile['UUID']},
+              'manageAppVersionAndBuildNumber': False,
+              'testFlightInternalTestingOnly': True,
+          }
+          (temp / 'ExportOptions.plist').write_bytes(plistlib.dumps(options))
+          PY
+          xcodebuild -exportArchive -archivePath "$archive" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+          shopt -s nullglob
+          ipa=("$RUNNER_TEMP/export/"*.ipa)
+          [[ ${#ipa[@]} == 1 ]]
+          echo "IPA=${ipa[0]}" >> "$GITHUB_ENV"
+      - name: Upload and wait for App Store Connect processing
+        if: needs.release.outputs.upload == 'true'
+        env:
+          APPLE_TESTFLIGHT: ${{ secrets.APPLE_TESTFLIGHT }}
+        run: |
+          set -euo pipefail
+          : "${ASC_APP_ID:?Configure the ASC_APP_ID environment variable}"
+          export APP_STORE_CONNECT_ISSUER_ID=$(jq -er '.issuerId' <<< "$APPLE_TESTFLIGHT")
+          export APP_STORE_CONNECT_KEY_IDENTIFIER=$(jq -er '.keyId' <<< "$APPLE_TESTFLIGHT")
+          export APP_STORE_CONNECT_PRIVATE_KEY=$(jq -er '.privateKey' <<< "$APPLE_TESTFLIGHT")
+          app-store-connect publish --path "$IPA"
+          for attempt in {1..120}; do
+            if output=$(app-store-connect builds list --app-id "$ASC_APP_ID" \
+                --pre-release-version "$VERSION" --build-version-number "$BUILD_NUMBER" --json); then
+              state=$(jq -r '.[0].attributes.processingState // "NOT_FOUND"' <<< "$output")
+              case "$state" in
+                VALID) exit 0 ;;
+                INVALID|FAILED) echo "Apple reported $state for $VERSION ($BUILD_NUMBER)."; exit 1 ;;
+              esac
+            fi
+            sleep 20
+          done
+          echo 'App Store Connect has not finished processing the upload.'
+          exit 1
+
+  record:
+    needs: [release, ios]
+    if: needs.release.outputs.upload == 'true' && needs.ios.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      REVISION: ${{ needs.release.outputs.revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Record the successfully processed build
+        run: |
+          jq -n --arg tag "$TAG" --arg revision "$REVISION" --argjson uploaded_at "$(date +%s)" \
+            '{tag: $tag, revision: $revision, uploaded_at: $uploaded_at}' > .github/personal-testflight.json
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/personal-testflight.json
+          git diff --cached --quiet && exit 0
+          git commit -m "Record TestFlight build for $TAG"
+          git push origin HEAD:main
