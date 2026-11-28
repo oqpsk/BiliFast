@@ -1,5 +1,5 @@
 diff --git a/lib/dynamic/follow_tab/follow_tab_page.dart b/lib/dynamic/follow_tab/follow_tab_page.dart
-index d5a9f625749d5b7adff3b80adad04c74003103cc..ab67f37fd80c00d2c06f20657cdda1886dd51050 100644
+index d5a9f625749d5b7adff3b80adad04c74003103cc..7724cf7a57725782a3811d55c7d87cb587ec9fa1 100644
 --- a/lib/dynamic/follow_tab/follow_tab_page.dart
 +++ b/lib/dynamic/follow_tab/follow_tab_page.dart
 @@ -449,18 +449,71 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
@@ -39,25 +39,25 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..ab67f37fd80c00d2c06f20657cdda188
 +              child: Row(
 +                crossAxisAlignment: CrossAxisAlignment.stretch,
 +                children: [
-+                  if (showRail) ...[
-+                    SizedBox(
-+                      key: const ValueKey('follow-pad-rail'),
-+                      width: 208,
-+                      child: Padding(
-+                        padding: const EdgeInsets.only(top: 12),
-+                        child: FollowPadRail(
-+                          type: model.type,
-+                          ups: model.ups,
-+                          liveUps: model.liveUps,
-+                          dot: model.hasUpdate,
-+                          onOpenFace: _openFace,
-+                          onMore: () => unawaited(openFollowingList(context)),
-+                          onNearEnd: () => unawaited(model.loadMoreUps()),
-+                        ),
-+                      ),
-+                    ),
-+                    const SizedBox(width: 16),
-+                  ],
++                  SizedBox(
++                    width: showRail ? 208 : 0,
++                    child: showRail
++                        ? Padding(
++                            key: const ValueKey('follow-pad-rail'),
++                            padding: const EdgeInsets.only(top: 12),
++                            child: FollowPadRail(
++                              type: model.type,
++                              ups: model.ups,
++                              liveUps: model.liveUps,
++                              dot: model.hasUpdate,
++                              onOpenFace: (up) => widget.faceSheet.open(up, model: model),
++                              onMore: () => unawaited(openFollowingList(context)),
++                              onNearEnd: () => unawaited(model.loadMoreUps()),
++                            ),
++                          )
++                        : null,
++                  ),
++                  SizedBox(width: showRail ? 16 : 0),
 +                  Expanded(
 +                    key: const ValueKey('follow-feed-column'),
 +                    child: ColoredBox(
@@ -80,19 +80,16 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..ab67f37fd80c00d2c06f20657cdda188
        return Center(
          key: const ValueKey('follow-logged-out'),
          child: FollowStateMessage(
-@@ -536,8 +589,8 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
-             SliverToBoxAdapter(
-               child: FollowTop(
+@@ -538,6 +591,7 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
                  type: model.type,
--                ups: model.ups,
--                liveUps: model.liveUps,
-+                ups: showFaces ? model.ups : const [],
-+                liveUps: showFaces ? model.liveUps : const [],
+                 ups: model.ups,
+                 liveUps: model.liveUps,
++                showFaces: showFaces,
                  dot: model.hasUpdate,
                  onSelect: model.select,
                  onOpenFace: _openFace,
 diff --git a/lib/dynamic/follow_tab/follow_top.dart b/lib/dynamic/follow_tab/follow_top.dart
-index 935cd0b9f3b8de83da19e62e6d4c0016a08b033c..350e6c51885fbcc273886f30f358de37b94e396d 100644
+index 935cd0b9f3b8de83da19e62e6d4c0016a08b033c..dfd36caedfbe621e05056c0dcdb0daf3fe9c7350 100644
 --- a/lib/dynamic/follow_tab/follow_top.dart
 +++ b/lib/dynamic/follow_tab/follow_top.dart
 @@ -437,6 +437,16 @@ class FollowFacesRow extends StatefulWidget {
@@ -285,6 +282,77 @@ index 935cd0b9f3b8de83da19e62e6d4c0016a08b033c..350e6c51885fbcc273886f30f358de37
  /// The white top under the header (127, 128): 全部 / 视频, then 最常访问 with its faces once they have come.
  class FollowTop extends StatelessWidget {
    const FollowTop({
+@@ -513,6 +653,7 @@ class FollowTop extends StatelessWidget {
+     required this.onNearEnd,
+     required this.facesController,
+     required this.facesKey,
++    this.showFaces = true,
+   });
+ 
+   final DynamicFeedType type;
+@@ -529,6 +670,7 @@ class FollowTop extends StatelessWidget {
+ 
+   /// On the faces row's box, so the face sheet can rise from where the row is.
+   final GlobalKey facesKey;
++  final bool showFaces;
+ 
+   /// Without faces only the switch shows, as much white under it as over it.
+   static double heightOf({required bool faces}) =>
+@@ -540,7 +682,7 @@ class FollowTop extends StatelessWidget {
+     return ColoredBox(
+       color: BiliColors.card,
+       child: SizedBox(
+-        height: heightOf(faces: faces),
++        height: heightOf(faces: faces && showFaces),
+         child: Stack(
+           children: [
+             Positioned(
+@@ -554,12 +696,15 @@ class FollowTop extends StatelessWidget {
+                 left: 0,
+                 right: 0,
+                 top: DynamicFeedTheme.facesTitleCentre - DynamicFeedTheme.sectionLine / 2,
+-                child: FollowSectionTitle(
+-                  title: '最常访问',
+-                  more: type == DynamicFeedType.all ? '更多' : null,
+-                  lead: liveUps.isEmpty ? null : '${liveUps.length}人直播中',
+-                  moreKey: const ValueKey('follow-faces-more'),
+-                  onMore: onMore,
++                child: Offstage(
++                  offstage: !showFaces,
++                  child: FollowSectionTitle(
++                    title: '最常访问',
++                    more: type == DynamicFeedType.all ? '更多' : null,
++                    lead: liveUps.isEmpty ? null : '${liveUps.length}人直播中',
++                    moreKey: const ValueKey('follow-faces-more'),
++                    onMore: onMore,
++                  ),
+                 ),
+               ),
+               Positioned(
+@@ -568,13 +713,16 @@ class FollowTop extends StatelessWidget {
+                 right: 0,
+                 top: DynamicFeedTheme.facesTop,
+                 height: FollowFace.rowHeight,
+-                child: FollowFacesRow(
+-                  liveUps: liveUps,
+-                  ups: ups,
+-                  dot: dot,
+-                  onOpen: onOpenFace,
+-                  onNearEnd: onNearEnd,
+-                  controller: facesController,
++                child: Offstage(
++                  offstage: !showFaces,
++                  child: FollowFacesRow(
++                    liveUps: liveUps,
++                    ups: ups,
++                    dot: dot,
++                    onOpen: onOpenFace,
++                    onNearEnd: onNearEnd,
++                    controller: facesController,
++                  ),
+                 ),
+               ),
+             ],
 diff --git a/lib/live/room/live_room_page.dart b/lib/live/room/live_room_page.dart
 index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d781f3ff528 100644
 --- a/lib/live/room/live_room_page.dart
