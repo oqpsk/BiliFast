@@ -412,18 +412,19 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
            ),
          );
 diff --git a/test/dynamic/follow_tab/follow_tab_page_test.dart b/test/dynamic/follow_tab/follow_tab_page_test.dart
-index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..e3fdfae6e25acef86eb20d578a14b498e7900680 100644
+index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..b19c02674b74ffb93ac39bb737fc42cc2dd9110b 100644
 --- a/test/dynamic/follow_tab/follow_tab_page_test.dart
 +++ b/test/dynamic/follow_tab/follow_tab_page_test.dart
-@@ -80,6 +80,26 @@ void main() {
+@@ -95,6 +95,27 @@ void main() {
  
-   tearDown(() => FollowPosts.cardOverride = null);
+   Finder sheetFaces() => find.byKey(const ValueKey('face-sheet-faces'));
  
 +  testWidgets('iPad separates followed creators from the width-limited feed', (tester) async {
 +    await showShell(tester);
 +    tester.view.physicalSize = const Size(1194, 834);
 +    await settle(tester);
 +    await tapTab(tester, HomeTab.follow);
++    await settle(tester);
 +
 +    final rail = find.byKey(const ValueKey('follow-pad-rail'));
 +    final list = find.byKey(const ValueKey('follow-list'));
@@ -439,9 +440,9 @@ index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..e3fdfae6e25acef86eb20d578a14b498
 +    expect(find.byKey(const ValueKey('face-sheet-frost')), findsOneWidget);
 +  });
 +
-   Finder tab(HomeTab tab) => find.byKey(ValueKey('home-tab-${tab.name}'));
- 
-   Future<void> tapTab(WidgetTester tester, HomeTab which) async {
+   testWidgets('关注 is a place of its own, kept alive: it asks nothing until first shown, then keeps its list', (
+     tester,
+   ) async {
 diff --git a/test/live/room/room_page_test.dart b/test/live/room/room_page_test.dart
 index 2ecc288ebfee711c872afb4d308673576bb53174..988eb1782b69b2495e86c94abacf203d78a2cf16 100644
 --- a/test/live/room/room_page_test.dart
