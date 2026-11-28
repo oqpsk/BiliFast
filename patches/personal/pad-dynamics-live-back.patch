@@ -1,19 +1,18 @@
 diff --git a/lib/dynamic/follow_tab/follow_tab_page.dart b/lib/dynamic/follow_tab/follow_tab_page.dart
-index d5a9f625749d5b7adff3b80adad04c74003103cc..cbf7ab061d88f47d5e7251e58ba5568c319c6ad2 100644
+index d5a9f625749d5b7adff3b80adad04c74003103cc..ab67f37fd80c00d2c06f20657cdda1886dd51050 100644
 --- a/lib/dynamic/follow_tab/follow_tab_page.dart
 +++ b/lib/dynamic/follow_tab/follow_tab_page.dart
-@@ -450,7 +450,9 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+@@ -449,18 +449,71 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+           crossAxisAlignment: CrossAxisAlignment.stretch,
            children: [
              FollowHeader(skin: head, onWrite: _soonToast),
-             Expanded(
+-            Expanded(
 -              child: KeyedSubtree(key: _listKey, child: _body(context, inline)),
-+              child: FormFactor.device.isPad || FormFactor.of(context).isPad
-+                  ? _padBody(inline)
-+                  : KeyedSubtree(key: _listKey, child: _body(context, inline)),
-             ),
+-            ),
++            Expanded(child: _layout(inline)),
            ],
          ),
-@@ -458,9 +460,61 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+       ),
      );
    }
  
@@ -23,18 +22,20 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..cbf7ab061d88f47d5e7251e58ba5568c
 +  // A -101 with nothing shown asks for the login too: the app may still think it is logged in.
 +  bool get _needsLogin => _loggedOut || (_model!.current.needsLogin && _model!.current.items.isEmpty);
 +
-+  Widget _padBody(FeedInlineHost inline) => LayoutBuilder(
++  Widget _layout(FeedInlineHost inline) => LayoutBuilder(
 +    builder: (context, constraints) {
++      final pad = FormFactor.device.isPad || FormFactor.of(context).isPad;
 +      final model = _model!;
 +      final hasFaces = model.ups.isNotEmpty || model.liveUps.isNotEmpty;
-+      final showRail = constraints.maxWidth >= 740 && _started && !_needsLogin && hasFaces;
++      final showRail = pad && constraints.maxWidth >= 740 && _started && !_needsLogin && hasFaces;
++      final maxWidth = !pad ? double.infinity : (showRail ? 832.0 : 608.0);
 +      return ColoredBox(
 +        color: DynamicFeedTheme.bandFill,
 +        child: Padding(
-+          padding: const EdgeInsets.symmetric(horizontal: 18),
++padding: EdgeInsets.symmetric(horizontal: pad ? 18 : 0),
 +          child: Center(
 +            child: ConstrainedBox(
-+              constraints: BoxConstraints(maxWidth: showRail ? 832 : 608),
++constraints: BoxConstraints(maxWidth: maxWidth),
 +              child: Row(
 +                crossAxisAlignment: CrossAxisAlignment.stretch,
 +                children: [
@@ -58,6 +59,7 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..cbf7ab061d88f47d5e7251e58ba5568c
 +                    const SizedBox(width: 16),
 +                  ],
 +                  Expanded(
++                    key: const ValueKey('follow-feed-column'),
 +                    child: ColoredBox(
 +                      key: _listKey,
 +                      color: BiliColors.card,
@@ -78,7 +80,7 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..cbf7ab061d88f47d5e7251e58ba5568c
        return Center(
          key: const ValueKey('follow-logged-out'),
          child: FollowStateMessage(
-@@ -536,8 +590,8 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+@@ -536,8 +589,8 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
              SliverToBoxAdapter(
                child: FollowTop(
                  type: model.type,
@@ -412,10 +414,10 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
            ),
          );
 diff --git a/test/dynamic/follow_tab/follow_tab_page_test.dart b/test/dynamic/follow_tab/follow_tab_page_test.dart
-index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..666aa4609d122384ef2069276f055343fb7da6a9 100644
+index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..dc13c7cec4e33723c1d1d5ea360860708aa8831f 100644
 --- a/test/dynamic/follow_tab/follow_tab_page_test.dart
 +++ b/test/dynamic/follow_tab/follow_tab_page_test.dart
-@@ -95,6 +95,28 @@ void main() {
+@@ -95,6 +95,30 @@ void main() {
  
    Finder sheetFaces() => find.byKey(const ValueKey('face-sheet-faces'));
  
@@ -424,6 +426,7 @@ index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..666aa4609d122384ef2069276f055343
 +    await settle(tester, 20);
 +    await tapTab(tester, HomeTab.follow);
 +    await settle(tester);
++    final scrollBeforeResize = listScroll(tester);
 +    tester.view.physicalSize = const Size(1194, 834);
 +    await settle(tester);
 +
@@ -434,6 +437,7 @@ index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..666aa4609d122384ef2069276f055343
 +    expect(find.descendant(of: list, matching: creator), findsNothing);
 +    expect(tester.getRect(rail).right, lessThan(tester.getRect(list).left));
 +    expect(tester.getSize(list).width, lessThanOrEqualTo(608));
++    expect(listScroll(tester), same(scrollBeforeResize));
 +    expect(find.byKey(const ValueKey('follow-post-p1')).hitTestable(), findsOneWidget);
 +
 +    await tester.tap(creator);
