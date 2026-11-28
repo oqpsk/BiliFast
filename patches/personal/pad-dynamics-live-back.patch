@@ -412,18 +412,19 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
            ),
          );
 diff --git a/test/dynamic/follow_tab/follow_tab_page_test.dart b/test/dynamic/follow_tab/follow_tab_page_test.dart
-index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..b19c02674b74ffb93ac39bb737fc42cc2dd9110b 100644
+index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..666aa4609d122384ef2069276f055343fb7da6a9 100644
 --- a/test/dynamic/follow_tab/follow_tab_page_test.dart
 +++ b/test/dynamic/follow_tab/follow_tab_page_test.dart
-@@ -95,6 +95,27 @@ void main() {
+@@ -95,6 +95,28 @@ void main() {
  
    Finder sheetFaces() => find.byKey(const ValueKey('face-sheet-faces'));
  
 +  testWidgets('iPad separates followed creators from the width-limited feed', (tester) async {
 +    await showShell(tester);
-+    tester.view.physicalSize = const Size(1194, 834);
-+    await settle(tester);
++    await settle(tester, 20);
 +    await tapTab(tester, HomeTab.follow);
++    await settle(tester);
++    tester.view.physicalSize = const Size(1194, 834);
 +    await settle(tester);
 +
 +    final rail = find.byKey(const ValueKey('follow-pad-rail'));
