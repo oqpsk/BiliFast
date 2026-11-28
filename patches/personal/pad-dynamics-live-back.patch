@@ -1,0 +1,561 @@
+diff --git a/lib/dynamic/follow_tab/follow_tab_page.dart b/lib/dynamic/follow_tab/follow_tab_page.dart
+index d5a9f625749d5b7adff3b80adad04c74003103cc..cbf7ab061d88f47d5e7251e58ba5568c319c6ad2 100644
+--- a/lib/dynamic/follow_tab/follow_tab_page.dart
++++ b/lib/dynamic/follow_tab/follow_tab_page.dart
+@@ -450,7 +450,9 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+           children: [
+             FollowHeader(skin: head, onWrite: _soonToast),
+             Expanded(
+-              child: KeyedSubtree(key: _listKey, child: _body(context, inline)),
++              child: FormFactor.device.isPad || FormFactor.of(context).isPad
++                  ? _padBody(inline)
++                  : KeyedSubtree(key: _listKey, child: _body(context, inline)),
+             ),
+           ],
+         ),
+@@ -458,9 +460,61 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+     );
+   }
+ 
+-  Widget _body(BuildContext context, FeedInlineHost inline) {
+-    // A -101 with nothing shown asks for the login too: the app may still think it is logged in.
+-    if (_loggedOut || (_model!.current.needsLogin && _model!.current.items.isEmpty)) {
++  // A -101 with nothing shown asks for the login too: the app may still think it is logged in.
++  bool get _needsLogin => _loggedOut || (_model!.current.needsLogin && _model!.current.items.isEmpty);
++
++  Widget _padBody(FeedInlineHost inline) => LayoutBuilder(
++    builder: (context, constraints) {
++      final model = _model!;
++      final hasFaces = model.ups.isNotEmpty || model.liveUps.isNotEmpty;
++      final showRail = constraints.maxWidth >= 740 && _started && !_needsLogin && hasFaces;
++      return ColoredBox(
++        color: DynamicFeedTheme.bandFill,
++        child: Padding(
++          padding: const EdgeInsets.symmetric(horizontal: 18),
++          child: Center(
++            child: ConstrainedBox(
++              constraints: BoxConstraints(maxWidth: showRail ? 832 : 608),
++              child: Row(
++                crossAxisAlignment: CrossAxisAlignment.stretch,
++                children: [
++                  if (showRail) ...[
++                    SizedBox(
++                      key: const ValueKey('follow-pad-rail'),
++                      width: 208,
++                      child: Padding(
++                        padding: const EdgeInsets.only(top: 12),
++                        child: FollowPadRail(
++                          type: model.type,
++                          ups: model.ups,
++                          liveUps: model.liveUps,
++                          dot: model.hasUpdate,
++                          onOpenFace: _openFace,
++                          onMore: () => unawaited(openFollowingList(context)),
++                          onNearEnd: () => unawaited(model.loadMoreUps()),
++                        ),
++                      ),
++                    ),
++                    const SizedBox(width: 16),
++                  ],
++                  Expanded(
++                    child: ColoredBox(
++                      key: _listKey,
++                      color: BiliColors.card,
++                      child: _body(context, inline, showFaces: !showRail),
++                    ),
++                  ),
++                ],
++              ),
++            ),
++          ),
++        ),
++      );
++    },
++  );
++
++  Widget _body(BuildContext context, FeedInlineHost inline, {bool showFaces = true}) {
++    if (_needsLogin) {
+       return Center(
+         key: const ValueKey('follow-logged-out'),
+         child: FollowStateMessage(
+@@ -536,8 +590,8 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+             SliverToBoxAdapter(
+               child: FollowTop(
+                 type: model.type,
+-                ups: model.ups,
+-                liveUps: model.liveUps,
++                ups: showFaces ? model.ups : const [],
++                liveUps: showFaces ? model.liveUps : const [],
+                 dot: model.hasUpdate,
+                 onSelect: model.select,
+                 onOpenFace: _openFace,
+diff --git a/lib/dynamic/follow_tab/follow_top.dart b/lib/dynamic/follow_tab/follow_top.dart
+index 935cd0b9f3b8de83da19e62e6d4c0016a08b033c..350e6c51885fbcc273886f30f358de37b94e396d 100644
+--- a/lib/dynamic/follow_tab/follow_top.dart
++++ b/lib/dynamic/follow_tab/follow_top.dart
+@@ -437,6 +437,16 @@ class FollowFacesRow extends StatefulWidget {
+   @visibleForTesting
+   static Future<void> Function(BuildContext context, LiveRoomEntry entry) openRoom = openLiveRoom;
+ 
++  /// A room without its ID in the response can still open the uploader's dynamic feed.
++  static void openLive(BuildContext context, DynamicLiveUp up, ValueChanged<DynamicUp> onOpen) {
++    if (up.roomId <= 0) {
++      onOpen(DynamicUp(mid: up.mid, name: up.name, face: up.face));
++      return;
++    }
++    final entry = LiveRoomEntry(roomId: up.roomId, uid: up.mid, anchorName: up.name, anchorFace: up.face);
++    unawaited(openRoom(context, entry));
++  }
++
+   @override
+   State<FollowFacesRow> createState() => _FollowFacesRowState();
+ }
+@@ -453,16 +463,6 @@ class _FollowFacesRowState extends State<FollowFacesRow> {
+     return false;
+   }
+ 
+-  /// A room without its id in the answer opens the face sheet, as any other face does.
+-  void _openLive(DynamicLiveUp up) {
+-    if (up.roomId <= 0) {
+-      widget.onOpen(DynamicUp(mid: up.mid, name: up.name, face: up.face));
+-      return;
+-    }
+-    final entry = LiveRoomEntry(roomId: up.roomId, uid: up.mid, anchorName: up.name, anchorFace: up.face);
+-    unawaited(FollowFacesRow.openRoom(context, entry));
+-  }
+-
+   @override
+   Widget build(BuildContext context) {
+     final below = widget.below;
+@@ -473,7 +473,11 @@ class _FollowFacesRowState extends State<FollowFacesRow> {
+       crossAxisAlignment: CrossAxisAlignment.start,
+       children: [
+         for (final up in live)
+-          FollowLiveFace(key: ValueKey('follow-live-${up.mid}'), up: up, onTap: () => _openLive(up)),
++          FollowLiveFace(
++            key: ValueKey('follow-live-${up.mid}'),
++            up: up,
++            onTap: () => FollowFacesRow.openLive(context, up, widget.onOpen),
++          ),
+         if (live.isNotEmpty && ups.isNotEmpty) const _LiveRule(),
+         for (final up in ups)
+           FollowFace(
+@@ -499,6 +503,142 @@ class _FollowFacesRowState extends State<FollowFacesRow> {
+   }
+ }
+ 
++/// The tablet's independently scrolling shortcuts to live rooms and followed uploaders.
++class FollowPadRail extends StatelessWidget {
++  const FollowPadRail({
++    super.key,
++    required this.type,
++    required this.ups,
++    required this.liveUps,
++    required this.dot,
++    required this.onOpenFace,
++    required this.onMore,
++    required this.onNearEnd,
++  });
++
++  final DynamicFeedType type;
++  final List<DynamicUp> ups;
++  final List<DynamicLiveUp> liveUps;
++  final bool Function(DynamicUp) dot;
++  final ValueChanged<DynamicUp> onOpenFace;
++  final VoidCallback onMore;
++  final VoidCallback onNearEnd;
++
++  @override
++  Widget build(BuildContext context) {
++    final otherUps = FollowFacesRow.shown(ups, liveUps);
++    return ClipRRect(
++      borderRadius: BorderRadius.circular(14),
++      child: ColoredBox(
++        color: DynamicFeedTheme.switchFill,
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.stretch,
++          children: [
++            Padding(
++              padding: const EdgeInsets.symmetric(vertical: 12),
++              child: FollowSectionTitle(
++                title: '最常访问',
++                more: type == DynamicFeedType.all ? '更多' : null,
++                moreKey: const ValueKey('follow-faces-more'),
++                onMore: onMore,
++              ),
++            ),
++            Expanded(
++              child: NotificationListener<ScrollUpdateNotification>(
++                onNotification: (notification) {
++                  if (notification.depth == 0 && notification.metrics.extentAfter < 160) onNearEnd();
++                  return false;
++                },
++                child: ListView.builder(
++                  key: const PageStorageKey('follow-pad-faces'),
++                  primary: false,
++                  padding: EdgeInsets.only(bottom: 12 + MediaQuery.paddingOf(context).bottom),
++                  itemCount: liveUps.length + otherUps.length,
++                  itemBuilder: (context, index) {
++                    if (index < liveUps.length) {
++                      final up = liveUps[index];
++                      return _PadFollowFace(
++                        key: ValueKey('follow-live-${up.mid}'),
++                        face: up.face,
++                        name: up.name,
++                        live: true,
++                        onTap: () => FollowFacesRow.openLive(context, up, onOpenFace),
++                      );
++                    }
++                    final up = otherUps[index - liveUps.length];
++                    return _PadFollowFace(
++                      key: ValueKey('follow-face-${up.mid}'),
++                      face: up.face,
++                      name: up.name,
++                      dot: dot(up),
++                      onTap: () => onOpenFace(up),
++                    );
++                  },
++                ),
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++class _PadFollowFace extends StatelessWidget {
++  const _PadFollowFace({
++    super.key,
++    required this.face,
++    required this.name,
++    required this.onTap,
++    this.live = false,
++    this.dot = false,
++  });
++
++  final String face;
++  final String name;
++  final VoidCallback onTap;
++  final bool live;
++  final bool dot;
++
++  @override
++  Widget build(BuildContext context) => FollowTap(
++    label: live ? '$name，直播中' : (dot ? '$name，有更新' : name),
++    onTap: onTap,
++    child: Padding(
++      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
++      child: Row(
++        children: [
++          SizedBox.square(dimension: 36, child: ClipOval(child: RemoteImage.avatar(face))),
++          const SizedBox(width: 10),
++          Expanded(
++            child: Column(
++              mainAxisSize: MainAxisSize.min,
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Text(
++                  name,
++                  maxLines: 2,
++                  overflow: TextOverflow.ellipsis,
++                  style: followStyle(13, DynamicFeedTheme.nameInk),
++                ),
++                if (live)
++                  Text('直播中', style: followStyle(11, DynamicFeedTheme.liveRingInk, weight: FontWeight.w600)),
++              ],
++            ),
++          ),
++          if (dot)
++            SizedBox.square(
++              dimension: 6,
++              child: DecoratedBox(
++                decoration: ShapeDecoration(color: DynamicFeedTheme.dotInk, shape: const CircleBorder()),
++              ),
++            ),
++        ],
++      ),
++    ),
++  );
++}
++
+ /// The white top under the header (127, 128): 全部 / 视频, then 最常访问 with its faces once they have come.
+ class FollowTop extends StatelessWidget {
+   const FollowTop({
+diff --git a/lib/live/room/live_room_page.dart b/lib/live/room/live_room_page.dart
+index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d781f3ff528 100644
+--- a/lib/live/room/live_room_page.dart
++++ b/lib/live/room/live_room_page.dart
+@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
+ 
+ import '../../app/app_environment.dart';
+ import '../../app/app_scope.dart';
++import '../../app/form_factor.dart';
+ import '../../app/route_observer.dart';
+ import '../../shared/theme.dart';
+ import '../../shared/toast.dart';
+@@ -161,6 +162,8 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+   PageRoute<dynamic>? _route;
+   bool _covered = false;
+   bool _away = false;
++  bool _exitingLandscape = false;
++  double _backDrag = 0;
+   StreamSubscription<Object>? _writeFailures;
+ 
+   @override
+@@ -276,8 +279,45 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+     WidgetsBinding.instance.addPostFrameCallback((_) => _toastEnded());
+   }
+ 
+-  /// The header's and full screen's ‹: through [_popInvoked], so an overlay closes first and full screen turns upright.
+-  void _back() => unawaited(Navigator.of(context).maybePop());
++  void _back() {
++    if (!_dismissBackLayer()) unawaited(Navigator.of(context).maybePop());
++  }
++
++  bool get _isPad => FormFactor.device.isPad || FormFactor.of(context).isPad;
++
++  bool get _hasBackLayer => _superChatMenu.value || _overlays.value != LiveOverlay.none || _needsPortrait;
++
++  // Tablets can stay in landscape after the room closes.
++  bool get _needsPortrait => !_isPad && !_exitingLandscape && (_controller.fullScreen || _wide(context));
++
++  bool _dismissBackLayer() {
++    if (_superChatMenu.value) {
++      _superChatMenu.value = false;
++      return true;
++    }
++    if (_overlays.close()) return true;
++    if (!_needsPortrait) return false;
++    // Let a second back leave if the OS can't complete this rotation.
++    setState(() => _exitingLandscape = true);
++    unawaited(_controller.setFullScreen(false));
++    return true;
++  }
++
++  Widget _backEdge() => Positioned(
++    left: 0,
++    top: 0,
++    bottom: 0,
++    width: 24,
++    child: GestureDetector(
++      behavior: HitTestBehavior.translucent,
++      excludeFromSemantics: true,
++      onHorizontalDragStart: (_) => _backDrag = 0,
++      onHorizontalDragUpdate: (details) => _backDrag += details.delta.dx,
++      onHorizontalDragEnd: (details) {
++        if (_backDrag >= 40 || (_backDrag > 0 && (details.primaryVelocity ?? 0) >= 450)) _back();
++      },
++    ),
++  );
+ 
+   bool _wide(BuildContext context) {
+     final size = MediaQuery.sizeOf(context);
+@@ -285,15 +325,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+   }
+ 
+   void _popInvoked(bool didPop, Object? _) {
+-    if (didPop) return;
+-    if (_superChatMenu.value) {
+-      _superChatMenu.value = false;
+-    } else if (_overlays.close()) {
+-      return;
+-    } else if (!_controller.back() && _wide(context)) {
+-      // Sideways with the turn not the room's (another page had it): still upright, never out of the room.
+-      unawaited(_controller.setFullScreen(false));
+-    }
++    if (!didPop) _dismissBackLayer();
+   }
+ 
+   static const _turnLimit = Duration(seconds: 3);
+@@ -313,12 +345,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+     try {
+       _superChatMenu.value = false;
+       _overlays.close();
+-      var turning = _controller.back();
+-      if (!turning && _wide(context)) {
+-        turning = true;
+-        unawaited(_controller.setFullScreen(false));
+-      }
+-      if (turning) {
++      if (_needsPortrait && _dismissBackLayer()) {
+         var waited = Duration.zero;
+         while (mounted && _wide(context) && waited < _turnLimit) {
+           await Future<void>.delayed(_turnPoll);
+@@ -345,8 +372,10 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+       listenable: Listenable.merge([_overlays, _controller, _superChatMenu]),
+       builder: (context, _) {
+         final wide = _wide(context);
++        if (!wide && !_controller.fullScreen) _exitingLandscape = false;
++        final blocksPop = _hasBackLayer;
+         return PopScope<Object?>(
+-          canPop: _overlays.value == LiveOverlay.none && !_superChatMenu.value && !_controller.fullScreen && !wide,
++          canPop: !blocksPop,
+           onPopInvokedWithResult: _popInvoked,
+           child: AnnotatedRegion<SystemUiOverlayStyle>(
+             value: SystemUiOverlayStyle.light,
+@@ -354,7 +383,14 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+             child: Material(
+               key: const ValueKey('live-room-page'),
+               type: MaterialType.transparency,
+-              child: wide ? _fullScreen() : _portrait(context),
++              child: Stack(
++                fit: StackFit.expand,
++                children: [
++                  wide ? _fullScreen() : _portrait(context),
++                  // The route owns the edge swipe whenever it can pop.
++                  if (blocksPop) _backEdge(),
++                ],
++              ),
+             ),
+           ),
+         );
+diff --git a/test/dynamic/follow_tab/follow_tab_page_test.dart b/test/dynamic/follow_tab/follow_tab_page_test.dart
+index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..e3fdfae6e25acef86eb20d578a14b498e7900680 100644
+--- a/test/dynamic/follow_tab/follow_tab_page_test.dart
++++ b/test/dynamic/follow_tab/follow_tab_page_test.dart
+@@ -80,6 +80,26 @@ void main() {
+ 
+   tearDown(() => FollowPosts.cardOverride = null);
+ 
++  testWidgets('iPad separates followed creators from the width-limited feed', (tester) async {
++    await showShell(tester);
++    tester.view.physicalSize = const Size(1194, 834);
++    await settle(tester);
++    await tapTab(tester, HomeTab.follow);
++
++    final rail = find.byKey(const ValueKey('follow-pad-rail'));
++    final list = find.byKey(const ValueKey('follow-list'));
++    final creator = find.byKey(const ValueKey('follow-face-101'));
++    expect(find.descendant(of: rail, matching: creator), findsOneWidget);
++    expect(find.descendant(of: list, matching: creator), findsNothing);
++    expect(tester.getRect(rail).right, lessThan(tester.getRect(list).left));
++    expect(tester.getSize(list).width, lessThanOrEqualTo(608));
++    expect(find.byKey(const ValueKey('follow-post-p1')).hitTestable(), findsOneWidget);
++
++    await tester.tap(creator);
++    await settle(tester);
++    expect(find.byKey(const ValueKey('face-sheet-frost')), findsOneWidget);
++  });
++
+   Finder tab(HomeTab tab) => find.byKey(ValueKey('home-tab-${tab.name}'));
+ 
+   Future<void> tapTab(WidgetTester tester, HomeTab which) async {
+diff --git a/test/live/room/room_page_test.dart b/test/live/room/room_page_test.dart
+index 2ecc288ebfee711c872afb4d308673576bb53174..988eb1782b69b2495e86c94abacf203d78a2cf16 100644
+--- a/test/live/room/room_page_test.dart
++++ b/test/live/room/room_page_test.dart
+@@ -563,7 +563,7 @@ void main() {
+       expect(gate.requests, 1);
+     });
+ 
+-    testWidgets('back closes an overlay, then leaves full screen, never the page', (tester) async {
++    testWidgets('back closes an overlay, then requests portrait on a phone', (tester) async {
+       final harness = await pumpRoom(tester, await roomServices(gate: gate), landscape: true);
+       final view = tester.widget<LivePlayerView>(find.byType(LivePlayerView));
+       view.overlays.open(LiveOverlay.more);
+@@ -579,6 +579,54 @@ void main() {
+       expect(find.byType(LiveRoomPage), findsOneWidget);
+     });
+ 
++    testWidgets('iPad landscape back button leaves the room without requesting a rotation', (tester) async {
++      final harness = await pumpRoom(
++        tester,
++        await roomServices(gate: gate),
++        landscape: true,
++        screenSize: const Size(1194, 834),
++        swipeBack: true,
++      );
++      harness.controller!.full = true;
++      await tester.tap(key('live-back'));
++      await settle(tester);
++      expect(find.byType(LiveRoomPage), findsNothing);
++      expect(harness.controller!.fullScreenAsks, isEmpty);
++    });
++
++    testWidgets('iPad edge swipe dismisses the overlay then leaves the room', (tester) async {
++      await pumpRoom(
++        tester,
++        await roomServices(gate: gate),
++        landscape: true,
++        screenSize: const Size(1194, 834),
++        swipeBack: true,
++      );
++      final view = tester.widget<LivePlayerView>(find.byType(LivePlayerView));
++      view.overlays.open(LiveOverlay.more);
++      await settle(tester);
++      await tester.dragFrom(const Offset(4, 400), const Offset(140, 0));
++      await settle(tester);
++      expect(find.byType(LiveMorePanel), findsNothing);
++      expect(find.byType(LiveRoomPage), findsOneWidget);
++
++      await tester.dragFrom(const Offset(4, 400), const Offset(800, 0));
++      await settle(tester);
++      expect(find.byType(LiveRoomPage), findsNothing);
++    });
++
++    testWidgets('a second back can leave if the phone stays landscape', (tester) async {
++      final harness = await pumpRoom(tester, await roomServices(gate: gate), landscape: true);
++      await tester.binding.handlePopRoute();
++      await settle(tester);
++      expect(harness.controller!.fullScreenAsks, [false]);
++      expect(find.byType(LiveRoomPage), findsOneWidget);
++
++      await tester.binding.handlePopRoute();
++      await settle(tester);
++      expect(find.byType(LiveRoomPage), findsNothing);
++    });
++
+     testWidgets('an open 醒目留言 card and its sheet close on the turn, so the first back leaves full screen', (
+       tester,
+     ) async {
+diff --git a/test/live/room/room_support.dart b/test/live/room/room_support.dart
+index 780c69f3ec52d051ba5555709e327e4cf0f97026..a6d1b3de1c5595ef216a52c1e9e40971a9c24019 100644
+--- a/test/live/room/room_support.dart
++++ b/test/live/room/room_support.dart
+@@ -6,6 +6,7 @@ import 'package:bilifast/account/keychain_store.dart';
+ import 'package:bilifast/app/app_environment.dart';
+ import 'package:bilifast/app/app_scope.dart';
+ import 'package:bilifast/app/route_observer.dart';
++import 'package:bilifast/app/swipe_back_route.dart';
+ import 'package:bilifast/home/recent_store.dart';
+ import 'package:bilifast/live/fake_live_api.dart';
+ import 'package:bilifast/live/live_entry.dart';
+@@ -218,9 +219,11 @@ Future<RoomHarness> pumpRoom(
+   TestRoomModel? model,
+   bool landscape = false,
+   bool realModel = false,
++  Size? screenSize,
++  bool swipeBack = false,
+ }) async {
+   tester.view
+-    ..physicalSize = landscape ? const Size(956, 440) : const Size(440, 956)
++    ..physicalSize = screenSize ?? (landscape ? const Size(956, 440) : const Size(440, 956))
+     ..devicePixelRatio = 1
+     ..padding = landscape
+         ? const FakeViewPadding(left: 62, right: 62, bottom: 21)
+@@ -235,16 +238,15 @@ Future<RoomHarness> pumpRoom(
+       home: const Scaffold(body: SizedBox.expand()),
+     ),
+   );
++  Widget buildRoom(BuildContext context) => LiveRoomPage(
++    entry: roomEntry,
++    createModel: realModel ? null : (_, _) => harness.model!,
++    createController: (services, room) =>
++        harness.controller = TestPlayerController(room: room, services: services),
++  );
+   unawaited(
+     harness.navigator.currentState!.push(
+-      MaterialPageRoute<void>(
+-        builder: (_) => LiveRoomPage(
+-          entry: roomEntry,
+-          createModel: realModel ? null : (_, _) => harness.model!,
+-          createController: (services, room) =>
+-              harness.controller = TestPlayerController(room: room, services: services),
+-        ),
+-      ),
++      swipeBack ? SwipeBackPageRoute<void>(builder: buildRoom) : MaterialPageRoute<void>(builder: buildRoom),
+     ),
+   );
+   await settle(tester);

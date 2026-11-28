@@ -7,6 +7,11 @@ on:
         description: Sign and upload to the internal TestFlight group
         type: boolean
         default: false
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/personal-testflight.yml
+      - patches/personal/**
   schedule:
     - cron: '17 */6 * * *'
 
@@ -32,6 +37,7 @@ jobs:
       revision: ${{ steps.release.outputs.revision }}
       version: ${{ steps.release.outputs.version }}
       tag: ${{ steps.release.outputs.tag }}
+      patch_tree: ${{ steps.release.outputs.patch_tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,7 +46,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          UPLOAD: ${{ github.event_name == 'schedule' || inputs.upload }}
+          UPLOAD: ${{ github.event_name != 'workflow_dispatch' || inputs.upload }}
         run: |
           set -euo pipefail
           tag=$(gh api "repos/$UPSTREAM/releases/latest" --jq '.tag_name')
@@ -53,12 +59,15 @@ jobs:
           refs=$(git ls-remote --exit-code "https://github.com/$UPSTREAM.git" "$ref" "$ref^{}")
           revision=$(awk -v ref="$ref" '$2 == ref { sha = $1 } $2 == ref "^{}" { peeled = $1 } END { print peeled ? peeled : sha }' <<< "$refs")
           [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          patch_tree=$(git rev-parse HEAD:patches/personal)
           build=true
           state=.github/personal-testflight.json
           if [[ $GITHUB_EVENT_NAME == schedule && -f $state ]]; then
             last_revision=$(jq -er '.revision' "$state")
+            last_patch_tree=$(jq -r '.patch_tree // ""' "$state")
             last_upload=$(jq -er '.uploaded_at' "$state")
-            if [[ $revision == "$last_revision" ]] && (( $(date +%s) - last_upload < 45 * 86400 )); then
+            if [[ $revision == "$last_revision" && $patch_tree == "$last_patch_tree" ]] &&
+               (( $(date +%s) - last_upload < 45 * 86400 )); then
               build=false
             fi
           fi
@@ -68,6 +77,7 @@ jobs:
             echo "revision=$revision"
             echo "version=$version"
             echo "tag=$tag"
+            echo "patch_tree=$patch_tree"
           } >> "$GITHUB_OUTPUT"
 
   ios:
@@ -91,6 +101,9 @@ jobs:
           ref: ${{ needs.release.outputs.revision }}
           path: upstream
           persist-credentials: false
+      - name: Apply personal fixes to the upstream release
+        working-directory: upstream
+        run: git apply --whitespace=error ../control/patches/personal/*.patch
       - name: Select toolchain and set the personal Bundle ID
         id: toolchain
         working-directory: upstream
@@ -130,6 +143,12 @@ jobs:
           channel: stable
           flutter-version: ${{ steps.toolchain.outputs.flutter }}
           cache: false
+      - name: Test iPad dynamics and live-room navigation
+        working-directory: upstream
+        run: |
+          flutter test --reporter expanded \
+            test/dynamic/follow_tab/follow_tab_page_test.dart \
+            test/live/room/room_page_test.dart
       - name: Compile the upstream release
         working-directory: upstream
         run: |
@@ -240,14 +259,17 @@ jobs:
     env:
       TAG: ${{ needs.release.outputs.tag }}
       REVISION: ${{ needs.release.outputs.revision }}
+      PATCH_TREE: ${{ needs.release.outputs.patch_tree }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
       - name: Record the successfully processed build
         run: |
-          jq -n --arg tag "$TAG" --arg revision "$REVISION" --argjson uploaded_at "$(date +%s)" \
-            '{tag: $tag, revision: $revision, uploaded_at: $uploaded_at}' > .github/personal-testflight.json
+          jq -n --arg tag "$TAG" --arg revision "$REVISION" --arg patch_tree "$PATCH_TREE" \
+            --argjson uploaded_at "$(date +%s)" \
+            '{tag: $tag, revision: $revision, patch_tree: $patch_tree, uploaded_at: $uploaded_at}' \
+            > .github/personal-testflight.json
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add .github/personal-testflight.json
