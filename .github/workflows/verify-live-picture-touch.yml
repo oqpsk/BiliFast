@@ -1,0 +1,40 @@
+name: Verify live picture gestures
+
+on:
+  push:
+    branches: [ci/live-picture-touch]
+
+permissions:
+  contents: read
+
+jobs:
+  widget-tests:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: control
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: KaiC5504/BiliFast
+          ref: 3f29bc23d116a270551b2dd3be9cc2854ff6ca8d
+          path: upstream
+          persist-credentials: false
+      - name: Apply the personal patches
+        working-directory: upstream
+        run: git apply --whitespace=error ../control/patches/personal/*.patch
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+          cache: false
+      - name: Run the affected widget tests
+        working-directory: upstream
+        run: |
+          flutter test --reporter expanded \
+            test/dynamic/follow_tab/follow_tab_page_test.dart \
+            test/live/room/room_page_test.dart \
+            test/live/player/live_player_view_test.dart \
+            test/player_ui/player_hud_test.dart
