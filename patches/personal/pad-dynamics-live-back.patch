@@ -1,15 +1,15 @@
 diff --git a/lib/dynamic/follow_tab/follow_tab_page.dart b/lib/dynamic/follow_tab/follow_tab_page.dart
-index d5a9f625749d5b7adff3b80adad04c74003103cc..7724cf7a57725782a3811d55c7d87cb587ec9fa1 100644
+index d5a9f625749d5b7adff3b80adad04c74003103cc..6a189d08fe0aa49060fe0197e7473c08b8c93d3b 100644
 --- a/lib/dynamic/follow_tab/follow_tab_page.dart
 +++ b/lib/dynamic/follow_tab/follow_tab_page.dart
-@@ -449,18 +449,71 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+@@ -449,18 +449,69 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
            crossAxisAlignment: CrossAxisAlignment.stretch,
            children: [
              FollowHeader(skin: head, onWrite: _soonToast),
 -            Expanded(
 -              child: KeyedSubtree(key: _listKey, child: _body(context, inline)),
 -            ),
-+            Expanded(child: _layout(inline)),
++            Expanded(child: _layout(context, inline)),
            ],
          ),
        ),
@@ -22,65 +22,63 @@ index d5a9f625749d5b7adff3b80adad04c74003103cc..7724cf7a57725782a3811d55c7d87cb5
 +  // A -101 with nothing shown asks for the login too: the app may still think it is logged in.
 +  bool get _needsLogin => _loggedOut || (_model!.current.needsLogin && _model!.current.items.isEmpty);
 +
-+  Widget _layout(FeedInlineHost inline) => LayoutBuilder(
-+    builder: (context, constraints) {
-+      final pad = FormFactor.device.isPad || FormFactor.of(context).isPad;
-+      final model = _model!;
-+      final hasFaces = model.ups.isNotEmpty || model.liveUps.isNotEmpty;
-+      final showRail = pad && constraints.maxWidth >= 740 && _started && !_needsLogin && hasFaces;
-+      final maxWidth = !pad ? double.infinity : (showRail ? 832.0 : 608.0);
-+      return ColoredBox(
-+        color: DynamicFeedTheme.bandFill,
-+        child: Padding(
-+padding: EdgeInsets.symmetric(horizontal: pad ? 18 : 0),
-+          child: Center(
-+            child: ConstrainedBox(
-+constraints: BoxConstraints(maxWidth: maxWidth),
-+              child: Row(
-+                crossAxisAlignment: CrossAxisAlignment.stretch,
-+                children: [
-+                  SizedBox(
-+                    width: showRail ? 208 : 0,
-+                    child: showRail
-+                        ? Padding(
-+                            key: const ValueKey('follow-pad-rail'),
-+                            padding: const EdgeInsets.only(top: 12),
-+                            child: FollowPadRail(
-+                              type: model.type,
-+                              ups: model.ups,
-+                              liveUps: model.liveUps,
-+                              dot: model.hasUpdate,
-+                              onOpenFace: (up) => widget.faceSheet.open(up, model: model),
-+                              onMore: () => unawaited(openFollowingList(context)),
-+                              onNearEnd: () => unawaited(model.loadMoreUps()),
-+                            ),
-+                          )
-+                        : null,
++  Widget _layout(BuildContext context, FeedInlineHost inline) {
++    final pad = FormFactor.device.isPad || FormFactor.of(context).isPad;
++    final model = _model!;
++    final hasFaces = model.ups.isNotEmpty || model.liveUps.isNotEmpty;
++    final showRail = pad && MediaQuery.sizeOf(context).width >= 740 && _started && !_needsLogin && hasFaces;
++    final maxWidth = !pad ? double.infinity : (showRail ? 832.0 : 608.0);
++    return ColoredBox(
++      color: DynamicFeedTheme.bandFill,
++      child: Padding(
++        padding: EdgeInsets.symmetric(horizontal: pad ? 18 : 0),
++        child: Center(
++          child: ConstrainedBox(
++            constraints: BoxConstraints(maxWidth: maxWidth),
++            child: Row(
++              crossAxisAlignment: CrossAxisAlignment.stretch,
++              children: [
++                SizedBox(
++                  width: showRail ? 208 : 0,
++                  child: showRail
++                      ? Padding(
++                          key: const ValueKey('follow-pad-rail'),
++                          padding: const EdgeInsets.only(top: 12),
++                          child: FollowPadRail(
++                            type: model.type,
++                            ups: model.ups,
++                            liveUps: model.liveUps,
++                            dot: model.hasUpdate,
++                            onOpenFace: (up) => widget.faceSheet.open(up, model: model),
++                            onMore: () => unawaited(openFollowingList(context)),
++                            onNearEnd: () => unawaited(model.loadMoreUps()),
++                          ),
++                        )
++                      : null,
++                ),
++                SizedBox(width: showRail ? 16 : 0),
++                Expanded(
++                  key: const ValueKey('follow-feed-column'),
++                  child: ColoredBox(
++                    key: _listKey,
++                    color: BiliColors.card,
++                    child: _body(context, inline, showFaces: !showRail),
 +                  ),
-+                  SizedBox(width: showRail ? 16 : 0),
-+                  Expanded(
-+                    key: const ValueKey('follow-feed-column'),
-+                    child: ColoredBox(
-+                      key: _listKey,
-+                      color: BiliColors.card,
-+                      child: _body(context, inline, showFaces: !showRail),
-+                    ),
-+                  ),
-+                ],
-+              ),
++                ),
++              ],
 +            ),
 +          ),
 +        ),
-+      );
-+    },
-+  );
++      ),
++    );
++  }
 +
 +  Widget _body(BuildContext context, FeedInlineHost inline, {bool showFaces = true}) {
 +    if (_needsLogin) {
        return Center(
          key: const ValueKey('follow-logged-out'),
          child: FollowStateMessage(
-@@ -538,6 +591,7 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
+@@ -538,6 +589,7 @@ class _FollowTabPageState extends State<FollowTabPage> with SkinRefreshRoom, Tic
                  type: model.type,
                  ups: model.ups,
                  liveUps: model.liveUps,
@@ -482,17 +480,51 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
            ),
          );
 diff --git a/test/dynamic/follow_tab/follow_tab_page_test.dart b/test/dynamic/follow_tab/follow_tab_page_test.dart
-index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..dc13c7cec4e33723c1d1d5ea360860708aa8831f 100644
+index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..0aa33fbe537eeeb8bbb88c2f4f888d9091fe997b 100644
 --- a/test/dynamic/follow_tab/follow_tab_page_test.dart
 +++ b/test/dynamic/follow_tab/follow_tab_page_test.dart
-@@ -95,6 +95,30 @@ void main() {
+@@ -2,7 +2,10 @@ import 'dart:async';
+ 
+ import 'package:bili_core/api.dart';
+ import 'package:bilifast/account/login_gate.dart';
++import 'package:bilifast/app/app_scope.dart';
++import 'package:bilifast/app/form_factor.dart';
+ import 'package:bilifast/dynamic/fake_dynamic_api.dart';
++import 'package:bilifast/dynamic/follow_tab/face_sheet.dart';
+ import 'package:bilifast/dynamic/follow_tab/follow_parts.dart';
+ import 'package:bilifast/dynamic/follow_tab/follow_tab_page.dart';
+ import 'package:bilifast/dynamic/follow_tab/follow_top.dart';
+@@ -23,6 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
+ import '../../home/autoplay_rules.dart';
+ import '../../home/skin_fixtures.dart';
+ import '../../playback/fakes.dart' show Canned;
++import '../../video/mixed_lines.dart' show appTheme;
+ import 'follow_fixtures.dart';
+ 
+ late SkinPictures _pictures;
+@@ -95,6 +99,45 @@ void main() {
  
    Finder sheetFaces() => find.byKey(const ValueKey('face-sheet-faces'));
  
 +  testWidgets('iPad separates followed creators from the width-limited feed', (tester) async {
-+    await showShell(tester);
-+    await settle(tester, 20);
-+    await tapTab(tester, HomeTab.follow);
++    final rig = await showShell(tester);
++    await tester.pumpWidget(const SizedBox.shrink());
++    final saved = FormFactor.device;
++    FormFactor.device = FormFactor.pad;
++    addTearDown(() => FormFactor.device = saved);
++    final sheet = FaceSheetController();
++    addTearDown(sheet.dispose);
++
++    tester.view.physicalSize = const Size(680, 834);
++    await tester.pumpWidget(
++      MaterialApp(
++        theme: appTheme(),
++        home: AppScope(
++          services: rig.services,
++          child: FollowTabPage(active: true, faceSheet: sheet),
++        ),
++      ),
++    );
 +    await settle(tester);
 +    final scrollBeforeResize = listScroll(tester);
 +    tester.view.physicalSize = const Size(1194, 834);
@@ -510,7 +542,7 @@ index 6fdb84ec51acba8dfe60ee2779d6dd8d40effb43..dc13c7cec4e33723c1d1d5ea36086070
 +
 +    await tester.tap(creator);
 +    await settle(tester);
-+    expect(find.byKey(const ValueKey('face-sheet-frost')), findsOneWidget);
++    expect(sheet.isOpen, isTrue);
 +  });
 +
    testWidgets('关注 is a place of its own, kept alive: it asks nothing until first shown, then keeps its list', (
