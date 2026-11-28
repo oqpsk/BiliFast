@@ -1,0 +1,371 @@
+diff --git a/lib/live/player/live_full_screen.dart b/lib/live/player/live_full_screen.dart
+index a320aed0c46ca4012b2fc4ad5df9c8528640ada8..0b1aed6d812fe55378c04322963e72f5ee1c7fa2 100644
+--- a/lib/live/player/live_full_screen.dart
++++ b/lib/live/player/live_full_screen.dart
+@@ -15,6 +15,7 @@ import '../room/live_room_model.dart';
+ import '../room/room_actions.dart' show openRoomSend, roomWrite;
+ import '../room/room_glyphs.dart' show RoomWinkPainter;
+ import 'live_player_controller.dart';
++import 'live_player_gestures.dart';
+ import 'live_player_view.dart';
+ 
+ /// Where the picture sits in full screen: the whole [screen], or with a panel on the right ([side]) 16:9 in the space
+@@ -159,9 +160,11 @@ class _LiveFullScreenState extends State<LiveFullScreen> {
+                     button: true,
+                     label: '视频画面',
+                     onTap: _chrome.toggle,
+-                    child: GestureDetector(
++                    child: LivePlayerGestures(
+                       key: const ValueKey('live-full-gestures'),
+-                      behavior: HitTestBehavior.translucent,
++                      controller: controller,
++                      overlays: widget.overlays,
++                      inline: false,
+                       onTap: _chrome.toggle,
+                       onDoubleTap: () => likeRoom(context, widget.room),
+                     ),
+@@ -196,7 +199,7 @@ class _LiveFullScreenState extends State<LiveFullScreen> {
+       child: Stack(
+         fit: StackFit.expand,
+         children: [
+-          fade(shown && !locked, const _Shades()),
++          fade(shown && !locked, const IgnorePointer(child: _Shades())),
+           fade(shown && !locked, _unlocked(context, insets)),
+           fade(
+             shown,
+diff --git a/lib/live/player/live_player_view.dart b/lib/live/player/live_player_view.dart
+index 1da6683b3b9f742d119074263916655f2d1261c7..3b8729f4104f7227e08631eda0171a7105d10cc1 100644
+--- a/lib/live/player/live_player_view.dart
++++ b/lib/live/player/live_player_view.dart
+@@ -14,6 +14,7 @@ import '../room/live_overlays.dart';
+ import '../room/live_room_model.dart';
+ import 'live_full_screen.dart';
+ import 'live_player_controller.dart';
++import 'live_player_gestures.dart';
+ 
+ /// The picture with its controls: the 16:9 box with 弹 and the full-screen button in portrait (207, 208), the whole
+ /// screen with 209's controls when [fullScreen]. The danmaku over the video sit inside it. Opens [overlays]' layers
+@@ -41,7 +42,7 @@ class LivePlayerView extends StatelessWidget {
+   @override
+   Widget build(BuildContext context) => fullScreen
+       ? LiveFullScreen(controller: controller, room: room, overlays: overlays, onBack: onBack)
+-      : _Box(controller: controller, room: room);
++      : _Box(controller: controller, room: room, overlays: overlays);
+ }
+ 
+ /// The picture, the danmaku over it and what shows while it can't play (the loading TV, 直播已结束, 重试).
+@@ -193,10 +194,11 @@ void likeRoom(BuildContext context, LiveRoomModel room) {
+ /// 207's box: the picture, a double tap's 点赞, and 弹 and the full-screen button at its bottom right; 208's note under
+ /// it.
+ class _Box extends StatefulWidget {
+-  const _Box({required this.controller, required this.room});
++  const _Box({required this.controller, required this.room, required this.overlays});
+ 
+   final LivePlayerController controller;
+   final LiveRoomModel room;
++  final LiveOverlays overlays;
+ 
+   @override
+   State<_Box> createState() => _BoxState();
+@@ -250,9 +252,11 @@ class _BoxState extends State<_Box> {
+           children: [
+             LivePicture(controller: controller, room: widget.room),
+             Positioned.fill(
+-              child: GestureDetector(
++              child: LivePlayerGestures(
+                 key: const ValueKey('live-box-gestures'),
+-                behavior: HitTestBehavior.translucent,
++                controller: controller,
++                overlays: widget.overlays,
++                inline: true,
+                 onDoubleTap: () => likeRoom(context, widget.room),
+               ),
+             ),
+diff --git a/lib/live/player/live_player_gestures.dart b/lib/live/player/live_player_gestures.dart
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0b7240cb9676ca725ed3a4e86170427ec3c0736
+--- /dev/null
++++ b/lib/live/player/live_player_gestures.dart
+@@ -0,0 +1,156 @@
++import 'dart:async';
++
++import 'package:bili_core/devlog.dart';
++import 'package:bili_core/logic.dart' show GestureMath;
++import 'package:flutter/gestures.dart' show DragStartBehavior;
++import 'package:flutter/widgets.dart';
++
++import '../../device/player_device.dart';
++import '../../player_ui/chrome_state.dart' show LevelHud, LevelKind;
++import '../../player_ui/player_hud.dart' show PlayerLevelHud;
++import '../room/live_overlays.dart';
++import 'live_player_controller.dart';
++
++/// Picture gestures shared by the portrait box and the full-screen live player.
++class LivePlayerGestures extends StatefulWidget {
++  const LivePlayerGestures({
++    super.key,
++    required this.controller,
++    required this.overlays,
++    required this.inline,
++    required this.onDoubleTap,
++    this.onTap,
++  });
++
++  final LivePlayerController controller;
++  final LiveOverlays overlays;
++  final bool inline;
++  final VoidCallback onDoubleTap;
++  final VoidCallback? onTap;
++
++  @override
++  State<LivePlayerGestures> createState() => _LivePlayerGesturesState();
++}
++
++class _LivePlayerGesturesState extends State<LivePlayerGestures> {
++  _LevelDrag? _drag;
++  LevelHud? _hud;
++  Future<void> _deviceWork = Future<void>.value();
++
++  bool get _canAdjust {
++    final controller = widget.controller;
++    return !controller.locked &&
++        widget.overlays.value == LiveOverlay.none &&
++        (controller.phase == LivePlayerPhase.playing || controller.phase == LivePlayerPhase.paused);
++  }
++
++  void _queueDeviceWork(_LevelDrag drag, Future<void> Function() action) {
++    _deviceWork = _deviceWork.then((_) => action()).catchError((Object error) {
++      drag.cancelled = true;
++      if (mounted && identical(_drag, drag)) setState(() => _hud = null);
++      Logger.shared.warn(LogCategory.ui, 'Live ${drag.kind.name} gesture failed', {'error': '$error'});
++    });
++  }
++
++  void _start(DragStartDetails details, Size size) {
++    if (!_canAdjust || details.localPosition.dx < GestureMath.edgeInset) return;
++    final kind = details.localPosition.dx < size.width / 2 ? LevelKind.brightness : LevelKind.volume;
++    final drag = _drag = _LevelDrag(
++      kind,
++      widget.controller.services.device,
++      details.globalPosition.dy,
++      size.height,
++    );
++    _queueDeviceWork(drag, () async {
++      if (drag.cancelled) return;
++      final controls = drag.device.controls;
++      if (kind == LevelKind.volume && !drag.device.orientation.presentation.fullScreen) {
++        // iOS can set system volume only while the hidden volume view is attached.
++        drag.attachedVolumeView = true;
++        await controls.enterFullScreen();
++      }
++      drag.start = await (kind == LevelKind.brightness ? controls.brightness() : controls.volume());
++      await _writeLevel(drag);
++    });
++  }
++
++  void _update(DragUpdateDetails details) {
++    final drag = _drag;
++    if (drag == null) return;
++    drag.dy = details.globalPosition.dy - drag.originY;
++    if (drag.start != null) _queueDeviceWork(drag, () => _writeLevel(drag));
++  }
++
++  Future<void> _writeLevel(_LevelDrag drag) async {
++    if (!mounted || !_canAdjust || drag.cancelled) return;
++    final start = drag.start!;
++    final value = GestureMath.level(start: start, dy: drag.dy, height: drag.height);
++    if (value == drag.lastValue) return;
++    drag.lastValue = value;
++    if (identical(_drag, drag)) setState(() => _hud = LevelHud(drag.kind, value));
++    final controls = drag.device.controls;
++    await (drag.kind == LevelKind.brightness ? controls.setBrightness(value) : controls.setVolume(value));
++  }
++
++  void _finish({bool cancel = false}) {
++    final drag = _drag;
++    if (drag == null) return;
++    _drag = null;
++    if (cancel) drag.cancelled = true;
++    _queueDeviceWork(drag, () async {
++      if (drag.attachedVolumeView && !drag.device.orientation.presentation.fullScreen) {
++        await drag.device.controls.leaveFullScreen();
++      }
++    });
++  }
++
++  void _end({bool cancel = false}) {
++    _finish(cancel: cancel);
++    if (_hud != null) setState(() => _hud = null);
++  }
++
++  @override
++  void dispose() {
++    _finish(cancel: true);
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) => LayoutBuilder(
++    builder: (context, box) => Stack(
++      fit: StackFit.expand,
++      children: [
++        GestureDetector(
++          behavior: HitTestBehavior.translucent,
++          dragStartBehavior: DragStartBehavior.down,
++          onTap: widget.onTap,
++          onDoubleTap: () {
++            if (!widget.controller.locked && widget.overlays.value == LiveOverlay.none) widget.onDoubleTap();
++          },
++          onVerticalDragStart: (details) => _start(details, box.biggest),
++          onVerticalDragUpdate: _update,
++          onVerticalDragEnd: (_) => _end(),
++          onVerticalDragCancel: () => _end(cancel: true),
++        ),
++        if (_hud case final hud?)
++          IgnorePointer(
++            child: PlayerLevelHud(key: ValueKey('live-level-${hud.kind.name}'), level: hud, inline: widget.inline),
++          ),
++      ],
++    ),
++  );
++}
++
++class _LevelDrag {
++  _LevelDrag(this.kind, this.device, this.originY, this.height);
++
++  final LevelKind kind;
++  final PlayerDevice device;
++  final double originY;
++  final double height;
++  double dy = 0;
++  double? start;
++  double? lastValue;
++  bool attachedVolumeView = false;
++  bool cancelled = false;
++}
+diff --git a/lib/player_ui/player_hud.dart b/lib/player_ui/player_hud.dart
+index fcb25af48ebde55a7737b3cb1c757eb95873e4e0..76c98d41946bc1424da957c30cd01323cc432122 100644
+--- a/lib/player_ui/player_hud.dart
++++ b/lib/player_ui/player_hud.dart
+@@ -23,12 +23,6 @@ class PlayerHud extends StatelessWidget {
+   static const _speedKey = ValueKey('hud-speed');
+   static final _pop = Tween<double>(begin: 0.82, end: 1);
+ 
+-  /// Full screen's pill as it is; the small player's sized to its box (no screenshot of an inline level).
+-  double _levelScale(double height) {
+-    if (ui.presentation != Presentation.inline || !height.isFinite) return 1;
+-    return (height / BiliMetrics.hudInlineLevelFullHeight).clamp(0.0, 1.0);
+-  }
+-
+   @override
+   Widget build(BuildContext context) {
+     final hud = _hud();
+@@ -83,14 +77,10 @@ class PlayerHud extends StatelessWidget {
+               key: const ValueKey('hud-seek'),
+               child: _SeekPill(target: target, duration: duration),
+             ),
+-            LevelHud(:final kind, :final value) => LayoutBuilder(
+-              key: ValueKey('hud-level-${kind.name}'),
+-              builder: (context, box) => Center(
+-                child: Transform.scale(
+-                  scale: _levelScale(box.maxHeight),
+-                  child: _LevelPill(kind: kind, value: value),
+-                ),
+-              ),
++            final LevelHud level => PlayerLevelHud(
++              key: ValueKey('hud-level-${level.kind.name}'),
++              level: level,
++              inline: ui.presentation == Presentation.inline,
+             ),
+           },
+         ),
+@@ -281,6 +271,25 @@ class _SeekPill extends StatelessWidget {
+   }
+ }
+ 
++class PlayerLevelHud extends StatelessWidget {
++  const PlayerLevelHud({super.key, required this.level, required this.inline});
++
++  final LevelHud level;
++  final bool inline;
++
++  @override
++  Widget build(BuildContext context) => LayoutBuilder(
++    builder: (context, box) => Center(
++      child: Transform.scale(
++        scale: inline && box.hasBoundedHeight
++            ? (box.maxHeight / BiliMetrics.hudInlineLevelFullHeight).clamp(0.0, 1.0)
++            : 1,
++        child: _LevelPill(kind: level.kind, value: level.value),
++      ),
++    ),
++  );
++}
++
+ class _LevelPill extends StatelessWidget {
+   const _LevelPill({required this.kind, required this.value});
+ 
+diff --git a/test/live/player/live_player_view_test.dart b/test/live/player/live_player_view_test.dart
+index 1309970b7259cd5e91cf8e2eb3abccffc046a3fc..d11e2d251f8fd0f970799b1e790b3222538acf87 100644
+--- a/test/live/player/live_player_view_test.dart
++++ b/test/live/player/live_player_view_test.dart
+@@ -110,6 +110,35 @@ void main() {
+     await tester.pump(const Duration(seconds: 6));
+   }
+ 
++  for (final landscape in [false, true]) {
++    testWidgets('picture swipes change brightness and volume (landscape: $landscape)', (tester) async {
++      final rig = await liveRig();
++      await show(tester, rig, landscape: landscape);
++      final controls = rig.services.device.controls;
++      final picture = tester.getRect(_key(landscape ? 'live-full-gestures' : 'live-box-gestures'));
++      final left = picture.centerLeft + Offset(picture.width / 4, 0);
++      final right = picture.centerRight - Offset(picture.width / 4, 0);
++      final delta = Offset(0, -picture.height / 4);
++
++      final brightness = await tester.startGesture(left);
++      await brightness.moveBy(delta);
++      await tester.pump();
++      expect(await controls.brightness(), closeTo(0.75, 0.001));
++      expect(await controls.volume(), 0.5);
++      expect(_key('live-level-brightness'), findsOneWidget);
++      await brightness.up();
++      await tester.pump();
++      expect(_key('live-level-brightness'), findsNothing);
++
++      await tester.dragFrom(right, -delta);
++      await tester.pump();
++      expect(await controls.volume(), closeTo(0.25, 0.001));
++      expect(await controls.brightness(), closeTo(0.75, 0.001));
++      expect(_key('live-level-volume'), findsNothing);
++      await finish(tester, rig);
++    });
++  }
++
+   group('portrait (207, 208)', () {
+     testWidgets('弹 and the full-screen button sit at the box\'s bottom right; 弹 toasts under the box', (tester) async {
+       final rig = await liveRig();
+@@ -386,6 +415,13 @@ void main() {
+       await tester.tapAt(const Offset(478, 220));
+       await tester.pump(const Duration(milliseconds: 400));
+       expect(_hidden(tester, 'live-play'), isFalse);
++      // The gradient at the top of the picture is decorative.
++      await tester.tapAt(const Offset(478, 5));
++      await tester.pump(const Duration(milliseconds: 400));
++      expect(_hidden(tester, 'live-play'), isTrue);
++      await tester.tapAt(const Offset(478, 5));
++      await tester.pump(const Duration(milliseconds: 400));
++      expect(_hidden(tester, 'live-play'), isFalse);
+       // Paused, they stay.
+       await tester.tap(_key('live-play'));
+       await tester.pump(const Duration(seconds: 6));
+@@ -410,6 +446,9 @@ void main() {
+       expect(_hidden(tester, 'live-play'), isTrue);
+       expect(_hidden(tester, 'live-back'), isTrue);
+       expect(_hidden(tester, 'live-lock'), isFalse);
++      await tester.dragFrom(const Offset(240, 220), const Offset(0, -110));
++      await tester.pump();
++      expect(await rig.services.device.controls.brightness(), 0.5);
+       await tester.tap(_key('live-lock'));
+       await tester.pump();
+       expect(rig.controller.locked, isFalse);

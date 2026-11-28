@@ -143,12 +143,13 @@ jobs:
           channel: stable
           flutter-version: ${{ steps.toolchain.outputs.flutter }}
           cache: false
-      - name: Test iPad dynamics and live-room navigation
+      - name: Test iPad dynamics and live playback
         working-directory: upstream
         run: |
           flutter test --reporter expanded \
             test/dynamic/follow_tab/follow_tab_page_test.dart \
-            test/live/room/room_page_test.dart
+            test/live/room/room_page_test.dart \
+            test/live/player/live_player_view_test.dart
       - name: Compile the upstream release
         working-directory: upstream
         run: |
