@@ -363,12 +363,15 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
  import '../../app/route_observer.dart';
  import '../../shared/theme.dart';
  import '../../shared/toast.dart';
-@@ -161,6 +162,8 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+@@ -161,9 +162,11 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
    PageRoute<dynamic>? _route;
    bool _covered = false;
    bool _away = false;
 +  bool _exitingLandscape = false;
 +  double _backDrag = 0;
+ 
+   /// Popped or replaced: through its slide out the room still stands, but asks nothing more.
+   bool _left = false;
    StreamSubscription<Object>? _writeFailures;
  
    @override
@@ -437,8 +440,8 @@ index 3bec647fa268e7b34a6541fdac78ce5d96691a2e..4f5b2c49c2b99ee5e7c75344037b7d78
    }
  
    static const _turnLimit = Duration(seconds: 3);
-@@ -313,12 +345,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
-     try {
+@@ -344,12 +386,7 @@ class _LiveRoomPageState extends State<LiveRoomPage> with RouteAware {
+       }
        _superChatMenu.value = false;
        _overlays.close();
 -      var turning = _controller.back();
@@ -552,8 +555,9 @@ diff --git a/test/live/room/room_page_test.dart b/test/live/room/room_page_test.
 index 2ecc288ebfee711c872afb4d308673576bb53174..988eb1782b69b2495e86c94abacf203d78a2cf16 100644
 --- a/test/live/room/room_page_test.dart
 +++ b/test/live/room/room_page_test.dart
-@@ -563,7 +563,7 @@ void main() {
+@@ -777,8 +777,8 @@ void main() {
        expect(gate.requests, 1);
+       expect(harness.model!.follows, isEmpty);
      });
  
 -    testWidgets('back closes an overlay, then leaves full screen, never the page', (tester) async {
