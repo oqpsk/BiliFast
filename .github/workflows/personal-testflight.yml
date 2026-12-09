@@ -83,7 +83,7 @@ jobs:
   ios:
     needs: release
     if: needs.release.outputs.build == 'true'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 85
     environment: testflight
     env:
