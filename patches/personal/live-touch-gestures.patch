@@ -37,8 +37,7 @@ diff --git a/lib/live/player/live_player_view.dart b/lib/live/player/live_player
 index 1da6683b3b9f742d119074263916655f2d1261c7..3b8729f4104f7227e08631eda0171a7105d10cc1 100644
 --- a/lib/live/player/live_player_view.dart
 +++ b/lib/live/player/live_player_view.dart
-@@ -14,6 +14,7 @@ import '../room/live_overlays.dart';
- import '../room/live_room_model.dart';
+@@ -15,5 +15,6 @@ import '../room/live_room_model.dart';
  import 'live_full_screen.dart';
  import 'live_player_controller.dart';
 +import 'live_player_gestures.dart';
