@@ -1,4 +1,4 @@
-name: Verify Personal TestFlight 1.6.1 patches
+name: Verify BiliFast 1.6.1 on Intel macOS
 
 on:
   push:
@@ -9,8 +9,8 @@ permissions:
 
 jobs:
   widget-tests:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    runs-on: macos-26-intel
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -38,3 +38,8 @@ jobs:
             test/live/room/room_page_test.dart \
             test/live/player/live_player_view_test.dart \
             test/player_ui/player_hud_test.dart
+      - name: Compile the iOS archive
+        working-directory: upstream
+        run: |
+          xcodebuild -version
+          flutter build ipa --release --no-codesign --build-name=1.6.1 --build-number=1
